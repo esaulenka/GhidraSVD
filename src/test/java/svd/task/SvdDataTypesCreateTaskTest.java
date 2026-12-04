@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -93,6 +96,38 @@ class SvdDataTypesCreateTaskTest {
 		assertNull(findComponent(struct, "FULL_LO"));
 		assertNull(findComponent(struct, "HALF_HI"));
 		assertNull(findComponent(struct, "PAST_END"));
+	}
+
+	@Test
+	void testRegistersAreRelativeToAddressBlock() throws Exception {
+		SvdDevice blockDevice = SvdDevice.fromFile(new File("src/test/resources/block_offset.svd"));
+		SvdPeripheral periph = blockDevice.getPeripherals().get(0);
+		SvdAddressBlock block = periph.getAddressBlocks().get(0);
+
+		// The block is placed at base address + 0x4, so the structure starts there and
+		// register offsets, which are relative to the peripheral base, must have the
+		// block offset subtracted...
+		Structure struct = SvdDataTypesCreateTask.createPeripheralBlockDataType(periph, block);
+		assertEquals(0x10, struct.getLength());
+		assertEquals("REG_FIRST", struct.getComponentAt(0x0).getFieldName());
+		assertEquals("REG_B", struct.getComponentAt(0x4).getFieldName());
+		// A register ending exactly at the end of the block still fits...
+		assertEquals("REG_LAST", struct.getComponentAt(0xC).getFieldName());
+		// ...and registers outside of the block are not part of it.
+		assertNull(findComponent(struct, "REG_BEFORE"));
+		assertNull(findComponent(struct, "REG_AFTER"));
+	}
+
+	@Test
+	void testRegistersOutsideAddressBlocksAreReported() throws Exception {
+		SvdDevice blockDevice = SvdDevice.fromFile(new File("src/test/resources/block_offset.svd"));
+		SvdPeripheral periph = blockDevice.getPeripherals().get(0);
+
+		List<String> names = new ArrayList<>();
+		for (SvdRegister reg : SvdDataTypesCreateTask.findRegistersOutsideAddressBlocks(periph))
+			names.add(reg.getName());
+		Collections.sort(names);
+		assertEquals(List.of("REG_AFTER", "REG_BEFORE"), names);
 	}
 
 	/**

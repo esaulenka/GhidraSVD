@@ -98,10 +98,38 @@ public class SvdDataTypesCreateTask extends Task {
 		monitor.checkCancelled();
 		createPeripheralSymbol(namespace, periph);
 
+		for (SvdRegister reg : findRegistersOutsideAddressBlocks(periph))
+			Msg.warn(SvdDataTypesCreateTask.class,
+					"Skipping register " + periph.getName() + "." + reg.getName() + " at offset 0x"
+							+ Long.toHexString(reg.getOffset()) + ": it is not inside any address block of the peripheral.");
+
 		for (SvdAddressBlock block : periph.getAddressBlocks()) {
 			monitor.checkCancelled();
 			processPeripheralAddressBlock(monitor, namespace, periph, block);
 		}
+	}
+
+	/**
+	 * Registers whose offset is not inside any address block of their peripheral.
+	 * They do not belong to any block structure, so they would be left out of the
+	 * import.
+	 */
+	static List<SvdRegister> findRegistersOutsideAddressBlocks(SvdPeripheral periph) {
+		List<SvdRegister> outside = new ArrayList<>();
+		for (SvdRegister reg : periph.getRegisters()) {
+			long regOffset = reg.getOffset();
+			boolean inside = false;
+			for (SvdAddressBlock block : periph.getAddressBlocks()) {
+				long blockOffset = block.getOffset().longValue();
+				if (regOffset >= blockOffset && regOffset < blockOffset + block.getSize().longValue()) {
+					inside = true;
+					break;
+				}
+			}
+			if (!inside)
+				outside.add(reg);
+		}
+		return outside;
 	}
 
 	private void createPeripheralSymbol(Namespace namespace, SvdPeripheral periph) {
@@ -133,6 +161,7 @@ public class SvdDataTypesCreateTask extends Task {
 	static StructureDataType createPeripheralBlockDataType(SvdPeripheral periph, SvdAddressBlock block) {
 		String struct_name = getPeriphBlockDataTypeName(periph, block);
 		CategoryPath path = new CategoryPath("/" + periph.getName());
+		long blockOffset = block.getOffset().longValue();
 		long blockSize = block.getSize().longValue();
 		StructureDataType struct = new StructureDataType(path, struct_name, (int) blockSize);
 
@@ -149,20 +178,23 @@ public class SvdDataTypesCreateTask extends Task {
 		// Since registers are sorted, anything below this offset is already occupied...
 		long nextFreeOffset = 0;
 		for (SvdRegister reg : registers) {
-			long offset = reg.getOffset();
+			long regOffset = reg.getOffset();
+			if (regOffset < blockOffset || regOffset >= blockOffset + blockSize)
+				continue;
+			long offset = regOffset - blockOffset;
 			int length = reg.getSize() / 8;
 
-			if (offset < 0 || length <= 0 || offset + length > blockSize) {
+			if (length <= 0 || offset + length > blockSize) {
 				Msg.warn(SvdDataTypesCreateTask.class, "Skipping register " + periph.getName() + "." + reg.getName()
 						+ ": it does not fit in the address block " + struct_name + " (offset 0x"
-						+ Long.toHexString(offset) + ", " + length + " byte(s), block size 0x"
-						+ Long.toHexString(blockSize) + ").");
+						+ Long.toHexString(regOffset) + ", " + length + " byte(s), block 0x"
+						+ Long.toHexString(blockOffset) + "+0x" + Long.toHexString(blockSize) + ").");
 				continue;
 			}
 
 			if (offset < nextFreeOffset) {
 				Msg.warn(SvdDataTypesCreateTask.class, "Skipping register " + periph.getName() + "." + reg.getName()
-						+ ": it overlaps with a previous register (offset 0x" + Long.toHexString(offset) + ").");
+						+ ": it overlaps with a previous register (offset 0x" + Long.toHexString(regOffset) + ").");
 				continue;
 			}
 
