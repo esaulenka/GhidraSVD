@@ -132,20 +132,37 @@ public class SvdDataTypesCreateTask extends Task {
 		return outside;
 	}
 
-	private void createPeripheralSymbol(Namespace namespace, SvdPeripheral periph) {
-		Address addr = mAddrSpace.getAddress(periph.getBaseAddr().longValue());
-		String name = periph.getName();
-
+	private void createLabel(Address addr, String name, Namespace namespace) {
 		int transactionId = mProgram.startTransaction("Creating symbol for " + name);
 		boolean ok = false;
 		try {
 			mSymTable.createLabel(addr, name, namespace, SourceType.IMPORTED);
 			ok = true;
 		} catch (InvalidInputException e) {
-			// TODO Auto-generated catch block
 			e.printStackTrace();
 		}
 		mProgram.endTransaction(transactionId, ok);
+	}
+
+	void createPeripheralSymbol(Namespace namespace, SvdPeripheral periph) {
+		String name = periph.getName();
+		Address addr = mAddrSpace.getAddress(periph.getBaseAddr());
+		if (periph.getAddressBlocks().isEmpty()) {
+			createLabel(addr, name, namespace);
+		}
+		else
+		if (periph.getAddressBlocks().size() == 1) {
+			SvdAddressBlock block = periph.getAddressBlocks().getFirst();
+			Address blockAddr = addr.add(block.getOffset());
+			createLabel(blockAddr, name, namespace);
+		}
+		else {
+			for (SvdAddressBlock block : periph.getAddressBlocks()) {
+				Address blockAddr = addr.add(block.getOffset());
+				String blockName = name + "_" + block.getUsage();
+				createLabel(blockAddr, blockName, namespace);
+			}
+		}
 	}
 
 	private void processPeripheralAddressBlock(TaskMonitor monitor, Namespace namespace, SvdPeripheral periph,
